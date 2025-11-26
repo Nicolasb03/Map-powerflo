@@ -1,0 +1,490 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <title>Cuebec ZIPs Finder</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://api.mapbox.com/mapbox-gl-js/v3.12.0/mapbox-gl.css" rel="stylesheet"/>
+    <script src="https://api.mapbox.com/mapbox-gl-js/v3.12.0/mapbox-gl.js"></script>
+    <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-draw/v1.5.0/mapbox-gl-draw.css"/>
+    <script src="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-draw/v1.5.0/mapbox-gl-draw.js"></script>
+    <script src="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-geocoder/v5.0.3/mapbox-gl-geocoder.min.js"></script>
+    <link rel="stylesheet" href="https://api.mapbox.com/mapbox-gl-js/plugins/mapbox-gl-geocoder/v5.0.3/mapbox-gl-geocoder.css"/>
+    <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+    <script src="./config.js"></script>
+
+    <script src="./data/zip_6.js" async></script>
+    <script src="./data/zip_3.js" async></script>
+
+    <style>
+        html, body { height: 100%; margin: 0; }
+        #map { position: absolute; inset: 0; }
+        .mapboxgl-ctrl.mapboxgl-ctrl-group { box-shadow: none; }
+        .item-active { border-color:#6366f1 !important; background-color:rgba(99,102,241,.08)!important; }
+        .geocoder { position:absolute; z-index:10; width:480px; left:16px; top:16px; }
+		.mapboxgl-ctrl-geocoder {width: 100%; }
+        .tabs button[aria-selected="true"] { background:#eef2ff; color:#3730a3; border-color:#6366f1; }
+    </style>
+</head>
+<body class="bg-gray-50">
+
+<!-- Loading overlay -->
+<div id="loading-overlay"
+     class="fixed inset-0 z-[100] hidden bg-white/70 backdrop-blur-sm flex items-center justify-center">
+    <div class="flex flex-col items-center gap-3 p-6 rounded-2xl bg-white/80 ring-1 ring-black/5 shadow-xl">
+        <span class="h-8 w-8 border-4 border-gray-300 border-t-indigo-500 rounded-full animate-spin"></span>
+        <div id="loading-text" class="text-sm text-gray-700">Loading datasets…</div>
+    </div>
+</div>
+
+<div id="map"></div>
+
+<div class="absolute top-3 left-1/2 -translate-x-1/2 z-20 w-[600px] max-w-[90vw]">
+    <div id="geocoder" class="rounded-xl"></div>
+</div>
+
+<aside class="absolute right-4 top-4 w-[420px] max-w-[96vw] z-10">
+    <div class="bg-white rounded-2xl shadow-xl ring-1 ring-black/5 overflow-hidden">
+        <div class="p-4 border-b border-gray-100">
+            <div class="flex items-center gap-2">
+                <div class="h-9 w-9 rounded-xl bg-indigo-50 flex items-center justify-center">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                              d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0h6"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-base font-semibold text-gray-900">ZIPs within drawn polygon</h1>
+                    <p class="text-xs text-gray-500">Local data · Postal areas</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="p-4 space-y-3">
+            <div class="tabs flex gap-2">
+                <button id="tab-six" class="px-3 py-2 rounded-xl text-sm font-medium border border-gray-200"
+                        aria-selected="true" data-dsid="six">ZIP-6</button>
+                <button id="tab-three" class="px-3 py-2 rounded-xl text-sm font-medium border border-gray-200"
+                        aria-selected="false" data-dsid="three">ZIP-3</button>
+            </div>
+
+            <div id="status" class="text-sm text-gray-600">
+        <span class="inline-flex items-center gap-2">
+          <span class="animate-spin h-4 w-4 border-2 border-gray-300 border-t-transparent rounded-full"></span>
+          Waiting for data…
+        </span>
+            </div>
+
+            <div class="flex flex-wrap gap-2">
+                <button id="btn-draw"
+                        class="px-3 py-2 rounded-xl text-sm font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition">
+                    ✏️ Draw polygon
+                </button>
+                <button id="btn-calc"
+                        class="px-3 py-2 rounded-xl text-sm font-medium bg-white ring-1 ring-gray-200 hover:bg-gray-50 transition">
+                    ▶️ Compute
+                </button>
+                <button id="btn-clear"
+                        class="px-3 py-2 rounded-xl text-sm font-medium bg-white ring-1 ring-gray-200 hover:bg-gray-50 transition">
+                    🗑️ Clear
+                </button>
+            </div>
+
+            <div class="rounded-xl bg-gray-50 p-3 text-xs text-gray-600 leading-5">
+                1) Draw polygon (double-click to finish) · 2) Compute · 3) Click item/map to highlight.
+            </div>
+
+            <div class="flex items-center gap-2">
+                <input id="filter-input" type="text" placeholder="Filter (ZIP-6)"
+                       class="w-full px-3 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm"/>
+                <button id="btn-copy" title="Copy list"
+                        class="px-3 py-2 rounded-xl text-sm bg-white ring-1 ring-gray-200 hover:bg-gray-50 transition">📋</button>
+                <button id="btn-csv" title="Download CSV"
+                        class="px-3 py-2 rounded-xl text-sm bg-white ring-1 ring-gray-200 hover:bg-gray-50 transition">⬇️</button>
+            </div>
+
+            <div class="flex items-center justify-between text-sm">
+                <div class="text-gray-600">Found codes:</div>
+                <div id="summary" class="text-gray-900 font-semibold">0</div>
+            </div>
+
+            <div id="list"
+                 class="border border-gray-100 rounded-xl max-h-80 overflow-auto p-2 flex flex-col gap-1 text-sm bg-white"></div>
+        </div>
+    </div>
+</aside>
+
+<script>
+    mapboxgl.accessToken = APP_CONFIG.mapbox_key;
+
+    function waitForAnyVar(varNames, maxMs = 30000) {
+        return new Promise((resolve, reject) => {
+            const t0 = performance.now();
+            (function check() {
+                for (const name of varNames) {
+                    const v = window[name];
+                    if (v) return resolve({name, value: v});
+                }
+                if (performance.now() - t0 > maxMs) return reject(new Error(`data not found: ${varNames.join(', ')}`));
+                requestAnimationFrame(check);
+            })();
+        });
+    }
+
+    function showOverlay(text = 'Loading…') {
+        const el = document.getElementById('loading-overlay');
+        setOverlayText(text);
+        el.classList.remove('hidden');
+    }
+    function setOverlayText(text) {
+        const txt = document.getElementById('loading-text');
+        if (txt) txt.innerHTML = text;
+    }
+    function hideOverlay() {
+        const el = document.getElementById('loading-overlay');
+        el.classList.add('hidden');
+    }
+
+    function toFC(raw) {
+        if (!raw) return {type: 'FeatureCollection', features: []};
+        if (raw.type === 'FeatureCollection' && Array.isArray(raw.features)) return raw;
+        if (raw.type && raw.geometry) return {type: 'FeatureCollection', features: [raw]};
+        if (Array.isArray(raw)) return {type: 'FeatureCollection', features: raw};
+        if (raw.features) return {type: 'FeatureCollection', features: raw.features};
+        return {type: 'FeatureCollection', features: []};
+    }
+
+
+    const DATASETS = {
+        six: {
+            id: 'six',
+            label: 'ZIP-6',
+            globals: ['__FSA6_DATA__'],
+            ready: false,
+            fc: {type: 'FeatureCollection', features: []}
+        },
+        three: {
+            id: 'three',
+            label: 'ZIP-3',
+            globals: ['__FSA3_DATA__'],
+            ready: false,
+            fc: {type: 'FeatureCollection', features: []}
+        }
+    };
+
+    function getZip(p) { return p?.zip ?? p?.ZIP ?? p?.postal ?? p?.POSTAL ?? 'UNK'; }
+
+    function setStatus(html) { document.getElementById('status').innerHTML = html; }
+    function updateSummary(list) { document.getElementById('summary').textContent = list.length; }
+
+    const map = new mapboxgl.Map({
+        container: 'map',
+        style: 'mapbox://styles/mapbox/light-v11',
+        center: [-71.2075, 46.8139],
+        zoom: 14
+    });
+    map.addControl(new mapboxgl.NavigationControl(), 'bottom-right');
+
+    const Draw = new MapboxDraw({
+        displayControlsDefault: false, controls: {},
+        styles: [
+            { id:'gl-draw-polygon-fill', type:'fill',
+                filter:['all',['==','$type','Polygon'],['!=','mode','static']],
+                paint:{'fill-color':'#00ffff','fill-opacity':0}},
+            { id:'gl-draw-polygon-stroke-active', type:'line',
+                filter:['all',['==','$type','Polygon'],['!=','mode','static']],
+                paint:{'line-color':'#00ffff','line-width':3}}
+        ]
+    });
+    map.addControl(Draw, 'top-left');
+
+    const geocoder = new MapboxGeocoder({
+        accessToken: mapboxgl.accessToken, mapboxgl,
+        placeholder: 'Search address in Quebec', countries:'CA', marker:false,
+    });
+    document.getElementById('geocoder').appendChild(geocoder.onAdd(map));
+    geocoder.on('result', (e) => {
+        const c = e.result && e.result.center;
+        if (Array.isArray(c)) map.flyTo({center: c, zoom: 16});
+    });
+
+    function ensureHighlightLayers() {
+        if (!map.getSource('fsa-highlight')) {
+            map.addSource('fsa-highlight', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
+        }
+        if (!map.getLayer('fsa-highlight-fill')) {
+            map.addLayer({ id:'fsa-highlight-fill', type:'fill', source:'fsa-highlight',
+                paint:{'fill-color':'#f59e0b','fill-opacity':0.18}});
+        }
+        if (!map.getLayer('fsa-highlight-line')) {
+            map.addLayer({ id:'fsa-highlight-line', type:'line', source:'fsa-highlight',
+                paint:{'line-color':'#b45309','line-width':2.5}});
+        }
+    }
+
+    function ensureResultsLayers() {
+        if (!map.getSource('fsa-results')) {
+            map.addSource('fsa-results', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
+        }
+        if (!map.getLayer('fsa-results-fill')) {
+            map.addLayer({ id:'fsa-results-fill', type:'fill', source:'fsa-results',
+                paint:{'fill-color':'#60a5fa','fill-opacity':0.10}});
+        }
+        if (!map.getLayer('fsa-results-line')) {
+            map.addLayer({ id:'fsa-results-line', type:'line', source:'fsa-results',
+                paint:{'line-color':'#2563eb','line-width':1}});
+        }
+        if (!map.getLayer('fsa-results-click')) {
+            map.addLayer({
+                id: 'fsa-results-click', type: 'fill', source: 'fsa-results',
+                paint: {'fill-color': '#000000', 'fill-opacity': 0}
+            });
+
+            map.on('click', 'fsa-results-click', (e) => {
+                const f = e.features && e.features[0];
+                if (!f) return;
+                const zip = getZip(f.properties);
+                const item = selected.find(x => x.zip === zip);
+                if (!item) return;
+                toggleHighlight(item.zip, item.feature);
+            });
+            map.on('mouseenter', 'fsa-results-click', () => map.getCanvas().style.cursor = 'pointer');
+            map.on('mouseleave', 'fsa-results-click', () => map.getCanvas().style.cursor = '');
+        }
+    }
+
+    function ensureLabelLayers() {
+        if (!map.getSource('fsa-labels')) {
+            map.addSource('fsa-labels', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
+        }
+        if (!map.getLayer('fsa-labels-text')) {
+            map.addLayer({
+                id:'fsa-labels-text', type:'symbol', source:'fsa-labels',
+                layout:{ 'text-field':['get','zip'], 'text-size':12,
+                    'text-font':['Inter Regular','Open Sans Regular','Arial Unicode MS Regular'],
+                    'text-allow-overlap':false },
+                paint:{ 'text-color':'#111827','text-halo-color':'#ffffff','text-halo-width':1.2 }
+            });
+        }
+    }
+
+    let activeDatasetId = 'six';             // current tab
+    let fsasFC = {type:'FeatureCollection', features:[]}; // alias for active dataset
+    let selected = [];
+    let filteredView = [];
+    const codeToItemEl = new Map();
+    let currentSelectedCode = null;
+
+    function setActiveDataset(id) {
+        activeDatasetId = id;
+        fsasFC = DATASETS[id].fc;
+        document.getElementById('filter-input').placeholder = `Filter (${DATASETS[id].label})`;
+        setStatus(`Ready: ${fsasFC.features.length} polygons loaded for ${DATASETS[id].label}.`);
+
+        selected = []; filteredView = [];
+        updateSummary(filteredView);
+        renderList(filteredView);
+        clearHighlight();
+        if (map.getSource('fsa-results')) map.getSource('fsa-results').setData({type:'FeatureCollection', features:[]});
+        if (map.getSource('fsa-labels')) map.getSource('fsa-labels').setData({type:'FeatureCollection', features:[]});
+    }
+
+    function clearActiveListItem(){ for (const el of codeToItemEl.values()) el.classList.remove('item-active'); }
+    function setActiveListItem(zip){
+        clearActiveListItem();
+        const el = codeToItemEl.get(zip);
+        if (el){ el.classList.add('item-active'); el.scrollIntoView({block:'nearest', behavior:'smooth'}); }
+    }
+
+    function clearHighlight(){
+        if (map.getSource('fsa-highlight'))
+            map.getSource('fsa-highlight').setData({type:'FeatureCollection', features:[]});
+        currentSelectedCode = null; clearActiveListItem();
+    }
+
+    function setHighlightFeature(feature, zip){
+        ensureHighlightLayers();
+        map.getSource('fsa-highlight').setData({type:'FeatureCollection', features:[feature]});
+        setActiveListItem(zip); currentSelectedCode = zip;
+        try { const b = turf.bbox(feature);
+            map.fitBounds([[b[0], b[1]],[b[2], b[3]]], {padding:40});
+        } catch{}
+    }
+    function toggleHighlight(zip, feature){
+        if (currentSelectedCode === zip) clearHighlight(); else setHighlightFeature(feature, zip);
+    }
+
+    function setResultsData(list){
+        ensureResultsLayers();
+        const fc = {type:'FeatureCollection', features:list.map(x=>x.feature)};
+        map.getSource('fsa-results').setData(fc);
+        ensureLabelLayers();
+        const labelFeatures = list.map(x=>{
+            let pt;
+            try { pt = turf.centerOfMass(x.feature); } catch(_){ try { pt = turf.centroid(x.feature);} catch{} }
+            if (!pt) return null; pt.properties = {zip:x.zip}; return pt;
+        }).filter(Boolean);
+        map.getSource('fsa-labels').setData({type:'FeatureCollection', features:labelFeatures});
+    }
+
+    function renderList(list){
+        const listEl = document.getElementById('list');
+        listEl.innerHTML=''; codeToItemEl.clear();
+        const frag = document.createDocumentFragment();
+        list.forEach(item=>{
+            const btn = document.createElement('button');
+            btn.className = "w-full text-left px-3 py-2 rounded-lg border border-gray-100 hover:border-indigo-200 hover:bg-indigo-50/50 transition flex items-center justify-between";
+            btn.innerHTML = `<span class="font-mono text-[13px] font-semibold">${item.zip}</span>`;
+            btn.addEventListener('click', ()=>toggleHighlight(item.zip, item.feature));
+            codeToItemEl.set(item.zip, btn); frag.appendChild(btn);
+        });
+        listEl.appendChild(frag);
+    }
+
+    function downloadCSV(list){
+        const rows = [['ZIP']].concat(list.map(x=>[x.zip || '']));
+        const csv = rows.map(r => r.map(v => `"${(v ?? '').toString().replace(/"/g,'""')}"`).join(',')).join('\n');
+        const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+        const url = URL.createObjectURL(blob);
+        const a = Object.assign(document.createElement('a'), {
+            href:url, download: (activeDatasetId === 'six' ? 'zip6' : 'zip3') + '_in_polygon.csv'
+        });
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }
+
+    const bboxIntersects = (a,b)=>{
+        const A = turf.bbox(a), B = turf.bbox(b);
+        return !(A[0] > B[2] || A[2] < B[0] || A[1] > B[3] || A[3] < B[1]);
+    };
+    function getDrawnPolygon(){
+        const data = Draw.getAll();
+        if (!data?.features?.length) return null;
+        return data.features.filter(f=>f.geometry?.type==='Polygon').at(-1) || null;
+    }
+
+    function computeFSAs(){
+        showOverlay('Computing intersections…');
+
+        const poly = getDrawnPolygon();
+        if (!poly) return alert('Draw a polygon first (click “Draw polygon”).');
+
+        try {
+            selected = [];
+            for (const f of fsasFC.features) {
+                try {
+                    if (bboxIntersects(f, poly) && turf.booleanIntersects(f, poly)) {
+                        const zip = getZip(f.properties);
+                        selected.push({zip, feature: f});
+                    }
+                } catch {
+                }
+            }
+            filteredView = selected.sort((a, b) => a.zip.localeCompare(b.zip));
+            updateSummary(filteredView);
+            renderList(filteredView);
+            setResultsData(filteredView);
+            setStatus(`<span class="text-green-700">Ready: ${filteredView.length} codes found (${DATASETS[activeDatasetId].label}). Click an item or a polygon to highlight.</span>`);
+            clearHighlight();
+        } finally {
+            hideOverlay();
+        }
+    }
+
+    function clearAll(){
+        Draw.deleteAll(); selected=[]; filteredView=[];
+        updateSummary(filteredView); renderList(filteredView); setStatus('Ready.');
+        clearHighlight();
+        if (map.getSource('fsa-results')) map.getSource('fsa-results').setData({type:'FeatureCollection', features:[]});
+        if (map.getSource('fsa-labels')) map.getSource('fsa-labels').setData({type:'FeatureCollection', features:[]});
+    }
+
+    function applyFilter(q){
+        const Q = q.trim().toUpperCase();
+        filteredView = !Q ? selected.slice() : selected.filter(x => (x.zip || '').toUpperCase().includes(Q));
+        filteredView.sort((a,b)=>a.zip.localeCompare(b.zip));
+        updateSummary(filteredView); renderList(filteredView); setResultsData(filteredView);
+        clearHighlight();
+    }
+
+    // init load: wait both datasets (independently), enable UI
+    (async () => {
+        try {
+            showOverlay();
+            let loadingStatus = 'Loading datasets…'
+            showOverlay(loadingStatus);
+
+            // try load three
+            try {
+                const {name, value} = await waitForAnyVar(DATASETS.three.globals, APP_CONFIG.loading_data_timeout);
+                DATASETS.three.fc = toFC(value); DATASETS.three.ready = true;
+                loadingStatus += `<br>Loaded ZIP-3: ${DATASETS.three.fc.features.length} polygons.`;
+            } catch (e) {
+                loadingStatus += `<br>ZIP-3 (./data/zip_3.js) file is not found.`;
+            }
+            setOverlayText(loadingStatus);
+
+            // try load six
+            try {
+                const {name, value} = await waitForAnyVar(DATASETS.six.globals, APP_CONFIG.loading_data_timeout);
+                DATASETS.six.fc = toFC(value); DATASETS.six.ready = true;
+                loadingStatus += `<br>Loaded ZIP-6: ${DATASETS.six.fc.features.length} polygons.`;
+            } catch (e) {
+                loadingStatus += `<br>ZIP-6 (./data/zip_6.js) file is not found.`;
+            }
+            setOverlayText(loadingStatus);
+
+
+            // обираємо стартовий таб: якщо є 6 — його, інакше 3
+            const startId = DATASETS.six.ready ? 'six' : (DATASETS.three.ready ? 'three' : 'six');
+            setActiveDataset(startId);
+
+            document.getElementById('btn-draw').disabled = false;
+            document.getElementById('btn-calc').disabled = false;
+            document.getElementById('btn-clear').disabled = false;
+
+            const statuses = [];
+            statuses.push(DATASETS.six.ready
+                ? `ZIP-6: <span class="text-green-700">${DATASETS.six.fc.features.length}</span> polys`
+                : `ZIP-6: <span class="text-amber-600">not loaded</span>`);
+            statuses.push(DATASETS.three.ready
+                ? `ZIP-3: <span class="text-green-700">${DATASETS.three.fc.features.length}</span> polys`
+                : `ZIP-3: <span class="text-amber-600">not loaded</span>`);
+            setStatus(statuses.join(' · '));
+
+        } catch (e) {
+            showOverlay(`Error: ${e.message}`);
+            setStatus(`<span class="text-red-600">${e.message}</span>`);
+        } finally {
+            setTimeout(function() { hideOverlay(); }, 1000);
+        }
+
+
+    })();
+
+    // controls
+    document.getElementById('btn-draw').disabled = true;
+    document.getElementById('btn-calc').disabled = true;
+    document.getElementById('btn-clear').disabled = true;
+
+    document.getElementById('btn-draw').addEventListener('click', ()=>{ clearAll(); Draw.changeMode('draw_polygon'); });
+    document.getElementById('btn-calc').addEventListener('click', computeFSAs);
+    document.getElementById('btn-clear').addEventListener('click', clearAll);
+    document.getElementById('btn-csv').addEventListener('click', ()=>downloadCSV(filteredView));
+    document.getElementById('btn-copy').addEventListener('click', ()=>navigator.clipboard.writeText(filteredView.map(x=>x.zip).join('\n')).catch(()=>{}));
+    document.getElementById('filter-input').addEventListener('input', (e)=>applyFilter(e.target.value));
+
+    // tab switching
+    function selectTab(id){
+        document.getElementById('tab-six').setAttribute('aria-selected', id==='six' ? 'true':'false');
+        document.getElementById('tab-three').setAttribute('aria-selected', id==='three' ? 'true':'false');
+        if (!DATASETS[id].ready){
+            setStatus(`Dataset ${DATASETS[id].label} is not loaded yet.`);
+        }
+        setActiveDataset(id);
+    }
+    document.getElementById('tab-six').addEventListener('click', ()=>selectTab('six'));
+    document.getElementById('tab-three').addEventListener('click', ()=>selectTab('three'));
+</script>
+</body>
+</html>
